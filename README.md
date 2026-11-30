@@ -165,6 +165,23 @@ response_variable: result    # previous, applied, verified, changed, link.connec
 
 To restore a saved setting, pass it back: `bands: "{{ before.sims['SIM A'].bands }}"`.
 
+**Event when the modem is back:** after every band change that is applied, the integration watches the modem restart and fires **`ha_peplink_cellular_reconnected`** once it is connected (or standing by) again, or after the wait times out (5 minutes when the action didn't wait). This happens whether or not the action waited, so a caller whose own client would time out can call with `wait_for_connection: 0` and wait for the event instead:
+
+```yaml
+- action: ha_peplink.set_cellular_bands
+  data:
+    entity_id: sensor.peplink_router_van_cellular_1_band_selection
+    bands: [LTE_B2, LTE_B66]
+- wait_for_trigger:
+    - trigger: event
+      event_type: ha_peplink_cellular_reconnected
+      event_data:
+        wan: Cellular 1
+  timeout: "00:05:00"
+```
+
+Event data: `entry_id`, `wan`, `conn_id`, `sim`, `applied`, `connected`, `status`, `seconds`, `restart_seen`, `bands`.
+
 - **Band names** are the router's own: `LTE_B2`, `LTE_B66`, `5G_NSA_B66`, `5G_SA_B41`, `WCDMA_850`. LTE shorthand (`B12`, `12`) also works. Bands the modem doesn't support are rejected before anything is changed.
 - **Applying restarts that modem**, but not at once: on a MAX BR1 Pro the link dropped about 25–30 s after the change and was back about 15 s later. `wait_for_connection` waits for that drop and the reconnect (use 90 s or more), and the response says whether it came back (`link.connected`, `link.restart_seen`). Asking for the setting a SIM already has changes nothing and doesn't restart the modem (`changed: false`).
 - **Supported bands** come from the router's band reference table, matched the way the router's web interface does it: by the port's modem profile (which can be more specific than the model status shows; a Transit Duo's "EM7511" uses the "EM7511U" profile), the network mode and the SIM's LTE/3G setting. The Band Selection sensor shows it as `modem_profile`. If the firmware doesn't return the table (it first appears in the 8.6 API documentation), the integration uses its bundled copy, taken from firmware 8.6.1; the sensor's `band_list_source` attribute says which.

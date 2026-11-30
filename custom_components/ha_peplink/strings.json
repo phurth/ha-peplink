@@ -100,7 +100,7 @@
         },
         "wait_for_connection": {
           "name": "Wait for connection",
-          "description": "Seconds to wait for the modem to restart and reconnect before returning (0 = don't wait; use 90 or more). The response reports whether it reconnected."
+          "description": "Seconds to wait for the modem to restart and reconnect before returning (0 = don't wait; use 90 or more). The response reports whether it reconnected. Either way, the ha_peplink_cellular_reconnected event fires once the modem is back."
         }
       }
     }

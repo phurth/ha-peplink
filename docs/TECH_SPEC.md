@@ -104,6 +104,10 @@ All calls use the REST API and work with token auth alone.
   Auto modes use `*`); `freq` the SIM's `mobileType` (`*`, `LTE`, `3G`, ...). Fallback order:
   (type, freq) → (type, *) → (*, freq) → (*, *). A model listed only as variants (`EM9190_S1F1`) gets the
   union of its variants, flagged inexact. Without the table, `band_capabilities.json` (from 8.6.1) is used.
+- **Reconnect event:** after every applied change a background task (shielded, so a cancelled call doesn't stop
+  it) runs the reconnect wait and fires `ha_peplink_cellular_reconnected` with `entry_id, wan, conn_id, sim,
+  applied` plus the link result (`connected, status, seconds, restart_seen, bands`). It uses the action's
+  `wait_for_connection` as its timeout, or 300 s when the action didn't wait; the action awaits the same task.
 - **No-op requests:** a request equal to the current setting skips the write (`changed: false`), so it
   doesn't restart the modem.
 - **Reconnect wait:** the modem restarts ~25–30 s after the write (BR1 Pro, 8.6.1: "Connecting..." for
@@ -165,7 +169,8 @@ Recent trajectory includes:
 - HACS/CI and repository metadata improvements
 - 1.2.0: cellular engineering data and band selection (issue #1)
 - 1.2.1: name "Unknown" carriers from their channel; correct 16-bit-truncated EARFCNs
-- 1.2.2: match the band table on the port's modem profile (reference.port[].cellular.moduleModel), as the web UI does
+- 1.2.2: match the band table on the port's modem profile (reference.port[].cellular.moduleModel), as the web UI does;
+  `ha_peplink_cellular_reconnected` event after band changes
 
 ## 12. Known Constraints
 

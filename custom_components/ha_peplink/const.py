@@ -2,6 +2,11 @@
 
 DOMAIN = "ha_peplink"
 
+# Fired after a band change once the modem is back (or the watch timed out).
+EVENT_CELLULAR_RECONNECTED = f"{DOMAIN}_cellular_reconnected"
+# How long the background watch waits when the action itself does not wait.
+RECONNECT_WATCH_TIMEOUT_S = 300
+
 # Config entry keys
 CONF_BASE_URL = "base_url"
 CONF_AUTH_MODE = "auth_mode"

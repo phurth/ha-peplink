@@ -54,6 +54,8 @@ from .const import (
     DEFAULT_USAGE_INTERVAL,
     DEFAULT_VPN_INTERVAL,
     DOMAIN,
+    EVENT_CELLULAR_RECONNECTED,
+    RECONNECT_WATCH_TIMEOUT_S,
     MAX_SIM_SLOTS,
     WAN_DISCOVERY_IDS,
     WAN_TYPE_CELLULAR,
@@ -651,9 +653,37 @@ class PeplinkCoordinator(DataUpdateCoordinator[PeplinkData]):
             "verified": True,
             "changed": True,
         }
+        # Watch the restart in the background and fire an event when the modem is
+        # back, whether or not this call waits: callers whose own client would
+        # time out can return at once and wait for the event instead. Shielded, so
+        # a cancelled call doesn't stop the watch.
+        watch = self.hass.async_create_background_task(
+            self._async_watch_reconnect(
+                conn_id, key, readback, wait_seconds if wait_seconds > 0 else RECONNECT_WATCH_TIMEOUT_S
+            ),
+            f"{DOMAIN}_reconnect_watch_{conn_id}",
+        )
         if wait_seconds > 0:
-            result["link"] = await self._async_wait_for_link(conn_id, wait_seconds)
+            result["link"] = await asyncio.shield(watch)
         return result
+
+    async def _async_watch_reconnect(
+        self, conn_id: int, sim: str, applied: list[str] | None, timeout: int
+    ) -> dict[str, Any]:
+        """Wait for the modem after a band change, then fire EVENT_CELLULAR_RECONNECTED."""
+        link = await self._async_wait_for_link(conn_id, timeout)
+        self.hass.bus.async_fire(
+            EVENT_CELLULAR_RECONNECTED,
+            {
+                "entry_id": self.entry.entry_id if getattr(self, "entry", None) else None,
+                "wan": self._wan_name(conn_id),
+                "conn_id": conn_id,
+                "sim": SIM_NAMES.get(sim, sim),
+                "applied": _selection_out(applied),
+                **link,
+            },
+        )
+        return link
 
     async def _async_wait_for_link(self, conn_id: int, timeout: int) -> dict[str, Any]:
         """Wait for the modem to come back after a band change.

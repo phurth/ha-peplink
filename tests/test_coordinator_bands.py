@@ -1,5 +1,6 @@
 """Coordinator band set/get flow, with a fake API."""
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -49,6 +50,12 @@ def _coordinator(api):
     c._band_lock = asyncio.Lock()
     c._earfcn_truncates = {}
     c._modem_profiles = {}
+    c.entry = SimpleNamespace(entry_id="entry1")
+    c.fired = []
+    c.hass = SimpleNamespace(
+        bus=SimpleNamespace(async_fire=lambda event, data: c.fired.append((event, data))),
+        async_create_background_task=lambda coro, name, **kw: asyncio.ensure_future(coro),
+    )
     c.wan_connections = {3: _wan()}
     c.data = PeplinkData(wan_connections={3: _wan()}, wan_usage={}, diagnostics=None, device_info=None,
                          firmware_version=None, connected_devices=None, traffic_stats={},
@@ -223,3 +230,40 @@ def test_modem_profile_falls_back_to_status_model():
     assert c.modem_profile(3) == "EM7511"
     bands, _ = c.band_support(3, "1")
     assert len([b for b in bands if b.startswith("LTE_")]) == 21
+
+
+def test_reconnect_event_when_waiting(monkeypatch):
+    monkeypatch.setattr(cmod, "_LINK_POLL_S", 0)
+    api = FakeApi(statuses=[_wan("Standby"), _wan("Connecting...", with_bands=False), _wan("Standby")])
+    c = _coordinator(api)
+    result = asyncio.run(c.async_set_bands(3, "A", ["LTE_B2"], wait_seconds=30))
+    assert result["link"]["connected"] is True
+    (event, data), = c.fired
+    assert event == "ha_peplink_cellular_reconnected"
+    assert data["connected"] is True and data["restart_seen"] is True
+    assert data["sim"] == "SIM A" and data["applied"] == ["LTE_B2"] and data["entry_id"] == "entry1"
+
+
+def test_reconnect_event_when_not_waiting(monkeypatch):
+    """wait_for_connection 0 returns at once; the event still follows the restart."""
+    monkeypatch.setattr(cmod, "_LINK_POLL_S", 0)
+    api = FakeApi(statuses=[_wan("Connecting...", with_bands=False), _wan("Standby")])
+    c = _coordinator(api)
+
+    async def run():
+        result = await c.async_set_bands(3, "A", ["LTE_B2"], wait_seconds=0)
+        assert "link" not in result and c.fired == []
+        pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        await asyncio.gather(*pending)
+        return result
+
+    asyncio.run(run())
+    (event, data), = c.fired
+    assert event == "ha_peplink_cellular_reconnected" and data["connected"] is True
+
+
+def test_no_event_when_nothing_changed():
+    api = FakeApi(sims={"1": ["LTE_B2"], "2": None})
+    c = _coordinator(api)
+    asyncio.run(c.async_set_bands(3, "A", ["LTE_B2"], wait_seconds=0))
+    assert c.fired == []
