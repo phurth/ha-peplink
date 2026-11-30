@@ -32,6 +32,13 @@ def test_parse_components_and_modem():
     assert (cell.cell_id, cell.tac, cell.mcc, cell.mnc) == (12345678, 4321, "310", "410")
 
 
+def test_status_port_id():
+    from custom_components.ha_peplink.api import _parse_wan_connection  # noqa: PLC0415
+
+    wan = _parse_wan_connection(3, {"name": "Cellular 2", "cellular": STATUS, "portId": 3})
+    assert wan.port_id == 3
+
+
 def test_parse_without_rat_or_tower():
     cell = _parse_cellular_info({"model": "EM7411", "sim": {"1": {"active": False}}})
     assert cell.components == [] and cell.bands == []
@@ -86,7 +93,9 @@ def test_band_write_refused():
 
 
 def test_band_reference():
-    client = _Client({"stat": "ok", "response": {"reference": {"bandInfo": {"capability": []}}}})
-    assert asyncio.run(client.get_band_reference(2)) == {"capability": []}
+    ref = {"bandInfo": {"capability": []}, "port": {"3": {"cellular": {"moduleModel": "em7511u"}}}}
+    client = _Client({"stat": "ok", "response": {"reference": ref}})
+    assert asyncio.run(client.get_band_reference([2, 3])) == ref
+    assert client.calls[0][1] == "/api/config.wan.connection?id=2 3&infoType=cellular&reference=yes"
     client = _Client({"stat": "ok", "response": {"2": {}}})  # firmware without the table
-    assert asyncio.run(client.get_band_reference(2)) is None
+    assert asyncio.run(client.get_band_reference([2])) is None

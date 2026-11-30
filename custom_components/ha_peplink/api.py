@@ -566,20 +566,25 @@ class PeplinkApiClient:
             result[conn_id] = CellularBandConfig(conn_id=conn_id, sims=sims, mobile_types=mobile)
         return result
 
-    async def get_band_reference(self, conn_id: int) -> dict | None:
-        """GET config.wan.connection with reference=yes; returns reference.bandInfo or None.
+    async def get_band_reference(self, conn_ids: list[int]) -> dict | None:
+        """GET config.wan.connection with reference=yes; returns the reference object or None.
 
-        The reference object is large (~350 KB, every modem Peplink supports),
-        so callers fetch it once, not every poll. Older firmware may not return it.
+        Holds ``bandInfo`` (the supported-band table for every modem Peplink
+        supports) and ``port`` (per physical port, incl. ``cellular.moduleModel``:
+        the modem profile the web UI matches the table with, which can differ
+        from the status model, e.g. status "EM7511" vs profile "em7511u").
+        Large (~350 KB), so callers fetch it once, not every poll. Older
+        firmware may not return it. ``port`` only covers the requested
+        connections' ports, so pass every cellular connection.
         """
+        ids = " ".join(str(c) for c in conn_ids)
         data = await self._request(
-            "GET", f"/api/config.wan.connection?id={conn_id}&infoType=cellular&reference=yes"
+            "GET", f"/api/config.wan.connection?id={ids}&infoType=cellular&reference=yes"
         )
         if data.get("stat") != "ok":
             raise PeplinkApiError(f"Band reference error: {data.get('message')}")
         reference = (data.get("response") or {}).get("reference")
-        band_info = reference.get("bandInfo") if isinstance(reference, dict) else None
-        return band_info if isinstance(band_info, dict) else None
+        return reference if isinstance(reference, dict) else None
 
     async def set_band_selection(self, conn_id: int, sim: str, bands: list[str] | None) -> None:
         """POST /api/config.wan.connection — set one SIM's bands (None = Auto).
@@ -939,6 +944,7 @@ def _parse_wan_connection(conn_id: int, data: dict) -> WanConnection:
         uptime=_to_int(data.get("uptime")) if "uptime" in data else None,
         ip=data.get("ip") or None,
         status_led=data.get("statusLed") or None,
+        port_id=_to_int(data.get("portId")),
         cellular=cellular,
         wifi=wifi,
     )

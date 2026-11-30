@@ -48,6 +48,7 @@ def _coordinator(api):
     c._band_config = {}
     c._band_lock = asyncio.Lock()
     c._earfcn_truncates = {}
+    c._modem_profiles = {}
     c.wan_connections = {3: _wan()}
     c.data = PeplinkData(wan_connections={3: _wan()}, wan_usage={}, diagnostics=None, device_info=None,
                          firmware_version=None, connected_devices=None, traffic_stats={},
@@ -197,3 +198,28 @@ def test_full_earfcn_modem_names_low_unknown_carriers():
     out = c._label_unknown_bands({3: _with_components(wan, [b66, unknown])})[3].cellular
     assert c._earfcn_truncates[3] is False
     assert out.components[1].name == "LTE (Band 2)" and out.components[1].name_from_channel
+
+
+def test_modem_profile_from_the_port_reference():
+    """Status says EM7511, the web UI's profile is EM7511U (24 LTE bands incl. B42/B43/B48)."""
+    import dataclasses  # noqa: PLC0415
+
+    from custom_components.ha_peplink.coordinator import _modem_profiles  # noqa: PLC0415
+
+    c = _coordinator(FakeApi())
+    c._modem_profiles = _modem_profiles({"port": {"3": {"cellular": {"moduleModel": "em7511u"}}, "1": {}}})
+    assert c._modem_profiles == {3: "EM7511U"}
+    wan = dataclasses.replace(_wan(), port_id=3)
+    c.data = dataclasses.replace(c.data, wan_connections={3: wan})
+    bands, exact = c.band_support(3, "1")
+    lte = [b for b in bands if b.startswith("LTE_")]
+    assert exact and len(lte) == 24
+    assert {"LTE_B42", "LTE_B43", "LTE_B48"} <= set(lte)
+    assert c.modem_profile(3) == "EM7511U"
+
+
+def test_modem_profile_falls_back_to_status_model():
+    c = _coordinator(FakeApi())
+    assert c.modem_profile(3) == "EM7511"
+    bands, _ = c.band_support(3, "1")
+    assert len([b for b in bands if b.startswith("LTE_")]) == 21

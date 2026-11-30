@@ -94,6 +94,7 @@ class WanConnection:
     sim_slot_count: int = 0           # Set by discovery (always 5 for cellular)
     download_rate_mbps: float | None = None   # From traffic stats API (diag poll)
     upload_rate_mbps: float | None = None
+    port_id: int | None = None               # Physical port (keys reference.port)
 
 
 @dataclass

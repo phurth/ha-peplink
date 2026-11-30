@@ -96,8 +96,11 @@ All calls use the REST API and work with token auth alone.
   once and restarts the modem. Every write is read back and compared.
 - **Supported bands:** `GET /api/config.wan.connection?id=<conn>&infoType=cellular&reference=yes` returns
   `reference.bandInfo`: `capability[]` rows `{mode, type, freq, list}` for every modem the firmware supports
-  (~350 KB, fetched once at setup) and `description[]` display names. `mode` is the modem model from
-  `status.wan.connection` (`cellular.model`); `type` the network-mode carrier (`*`, `ATT`, `TMO`, `Verizon`, ...;
+  (~350 KB, fetched once at setup) and `description[]` display names. `mode` is matched against the port's modem
+  profile, `reference.port[<portId>].cellular.moduleModel` upper-cased (what the web UI uses; status `cellular.model`
+  can be less specific: Transit Duo `EM7511` → profile `em7511u`, 24 LTE bands incl. B42/B43/B48 vs 21), falling back
+  to `status.wan.connection` `cellular.model` when the router gives no profile. Request the reference for **all**
+  cellular ids at once: `port` only covers the requested connections' ports; `type` the network-mode carrier (`*`, `ATT`, `TMO`, `Verizon`, ...;
   Auto modes use `*`); `freq` the SIM's `mobileType` (`*`, `LTE`, `3G`, ...). Fallback order:
   (type, freq) → (type, *) → (*, freq) → (*, *). A model listed only as variants (`EM9190_S1F1`) gets the
   union of its variants, flagged inexact. Without the table, `band_capabilities.json` (from 8.6.1) is used.
@@ -162,6 +165,7 @@ Recent trajectory includes:
 - HACS/CI and repository metadata improvements
 - 1.2.0: cellular engineering data and band selection (issue #1)
 - 1.2.1: name "Unknown" carriers from their channel; correct 16-bit-truncated EARFCNs
+- 1.2.2: match the band table on the port's modem profile (reference.port[].cellular.moduleModel), as the web UI does
 
 ## 12. Known Constraints
 

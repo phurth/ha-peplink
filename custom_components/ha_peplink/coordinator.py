@@ -79,6 +79,20 @@ class BandSelectionError(Exception):
     """Invalid band-selection request (bad SIM, unsupported band, ...)."""
 
 
+def _modem_profiles(reference: dict) -> dict[int, str]:
+    """reference.port[<id>].cellular.moduleModel, upper-cased, by port id."""
+    profiles: dict[int, str] = {}
+    ports = reference.get("port")
+    if not isinstance(ports, dict):
+        return profiles
+    for port_id, port in ports.items():
+        cell = port.get("cellular") if isinstance(port, dict) else None
+        model = cell.get("moduleModel") if isinstance(cell, dict) else None
+        if model and str(port_id).isdigit():
+            profiles[int(port_id)] = str(model).upper()
+    return profiles
+
+
 def _link_up(conn: WanConnection | None) -> bool:
     return bool(
         conn is not None
@@ -164,6 +178,9 @@ class PeplinkCoordinator(DataUpdateCoordinator[PeplinkData]):
         self.band_table: BandTable | None = None
         self._band_config: dict[int, CellularBandConfig] = {}
         self._band_lock = asyncio.Lock()
+        # Physical port -> modem profile from reference.port[].cellular.moduleModel
+        # (what the web UI matches the band table with; can differ from status model).
+        self._modem_profiles: dict[int, str] = {}
         # Per modem: does it report LTE EARFCNs above 65535 truncated to 16 bits?
         # Learned from carriers the router names (True/False), None until known.
         self._earfcn_truncates: dict[int, bool] = {}
@@ -223,7 +240,7 @@ class PeplinkCoordinator(DataUpdateCoordinator[PeplinkData]):
             cid for cid, c in wan_connections.items() if c.wan_type == WAN_TYPE_CELLULAR
         )
         if cellular_ids:
-            await self._async_load_band_table(cellular_ids[0])
+            await self._async_load_band_table(cellular_ids)
             try:
                 self._band_config = await self.api.get_cellular_band_config(cellular_ids)
             except (PeplinkAuthError, PeplinkConnectionError, PeplinkApiError) as err:
@@ -430,13 +447,18 @@ class PeplinkCoordinator(DataUpdateCoordinator[PeplinkData]):
 
     # ===== CELLULAR BAND SELECTION =====
 
-    async def _async_load_band_table(self, conn_id: int) -> None:
+    async def _async_load_band_table(self, conn_ids: list[int]) -> None:
         """Load the supported-band table: the router's own, else the bundled copy."""
         table: BandTable | None = None
+        reference: dict | None = None
         try:
-            table = parse_band_info(await self.api.get_band_reference(conn_id))
+            reference = await self.api.get_band_reference(conn_ids)
         except (PeplinkAuthError, PeplinkConnectionError, PeplinkApiError) as err:
             _LOGGER.debug("Band reference request failed: %s", err)
+        if reference:
+            table = parse_band_info(reference.get("bandInfo"))
+            self._modem_profiles = _modem_profiles(reference)
+            _LOGGER.debug("Modem profiles by port: %s", self._modem_profiles)
         if table is None:
             table = await self.hass.async_add_executor_job(load_bundled_table)
             _LOGGER.info("Router returned no band reference table; using the bundled copy")
@@ -489,13 +511,26 @@ class PeplinkCoordinator(DataUpdateCoordinator[PeplinkData]):
         conn = self.data.wan_connections.get(conn_id) if self.data else None
         return conn.cellular if conn is not None else None
 
+    def modem_profile(self, conn_id: int) -> str | None:
+        """Modem name the band table is matched with, as the router's web UI does.
+
+        The port's reference moduleModel when known (e.g. "EM7511U"), else the
+        model status reports (e.g. "EM7511").
+        """
+        conn = self.data.wan_connections.get(conn_id) if self.data else None
+        if conn is None:
+            conn = self.wan_connections.get(conn_id)
+        if conn is not None and conn.port_id in self._modem_profiles:
+            return self._modem_profiles[conn.port_id]
+        return conn.cellular.modem_model if conn is not None and conn.cellular else None
+
     def band_support(self, conn_id: int, sim: str) -> tuple[list[str] | None, bool]:
         """Supported bands for one SIM of one modem: (tokens or None, exact model match)."""
         cell = self._live_cellular(conn_id)
         cfg = self._band_config.get(conn_id)
         return supported_bands(
             self.band_table,
-            cell.modem_model if cell else None,
+            self.modem_profile(conn_id),
             cell.network_mode if cell else None,
             cfg.mobile_types.get(sim) if cfg else None,
         )
@@ -553,6 +588,7 @@ class PeplinkCoordinator(DataUpdateCoordinator[PeplinkData]):
             "wan": self._wan_name(conn_id),
             "conn_id": conn_id,
             "modem": cell.modem_model if cell else None,
+            "modem_profile": self.modem_profile(conn_id),
             "active_sim": SIM_NAMES.get(cell.active_sim, cell.active_sim) if cell and cell.active_sim else None,
             "band_list_source": self.band_table.source if self.band_table else None,
             "band_list_exact": exact,

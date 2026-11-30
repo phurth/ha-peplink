@@ -864,6 +864,7 @@ class WanBandSelectionSensor(PeplinkWanEntity, SensorEntity):
             "band_list_source": table.source if table and supported else None,
             "band_list_exact": exact,
             "modem": wan.cellular.modem_model if wan and wan.cellular else None,
+            "modem_profile": self.coordinator.modem_profile(self._conn_id),
         }
 
 
