@@ -176,11 +176,11 @@ To restore a saved setting, pass it back: `bands: "{{ before.sims['SIM A'].bands
     - trigger: event
       event_type: ha_peplink_cellular_reconnected
       event_data:
-        wan: Cellular 1
+        entity_id: sensor.peplink_router_van_cellular_1_band_selection
   timeout: "00:05:00"
 ```
 
-Event data: `entry_id`, `wan`, `conn_id`, `sim`, `applied`, `connected`, `status`, `seconds`, `restart_seen`, `bands`.
+Event data: `entity_id` (the WAN's Band Selection sensor, the best thing to filter on: WAN names can be edited in the router), `entry_id`, `wan`, `conn_id`, `sim`, `applied`, `connected`, `status`, `seconds`, `restart_seen`, `bands`. The modem counts as back when its WAN status reads Connected (including wordings such as "Connected to AT&T") or Standby and it reports carrier data.
 
 - **Band names** are the router's own: `LTE_B2`, `LTE_B66`, `5G_NSA_B66`, `5G_SA_B41`, `WCDMA_850`. LTE shorthand (`B12`, `12`) also works. Bands the modem doesn't support are rejected before anything is changed.
 - **Applying restarts that modem**, but not at once: on a MAX BR1 Pro the link dropped about 25–30 s after the change and was back about 15 s later. `wait_for_connection` waits for that drop and the reconnect (use 90 s or more), and the response says whether it came back (`link.connected`, `link.restart_seen`). Asking for the setting a SIM already has changes nothing and doesn't restart the modem (`changed: false`).

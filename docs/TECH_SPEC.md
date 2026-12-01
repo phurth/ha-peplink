@@ -105,11 +105,13 @@ All calls use the REST API and work with token auth alone.
   (type, freq) → (type, *) → (*, freq) → (*, *). A model listed only as variants (`EM9190_S1F1`) gets the
   union of its variants, flagged inexact. Without the table, `band_capabilities.json` (from 8.6.1) is used.
 - **Reconnect event:** after every applied change a background task (shielded, so a cancelled call doesn't stop
-  it) runs the reconnect wait and fires `ha_peplink_cellular_reconnected` with `entry_id, wan, conn_id, sim,
-  applied` plus the link result (`connected, status, seconds, restart_seen, bands`). It uses the action's
+  it) runs the reconnect wait and fires `ha_peplink_cellular_reconnected` with `entity_id` (the Band Selection
+  sensor, via the entity registry), `entry_id, wan, conn_id, sim, applied` plus the link result (`connected, status, seconds, restart_seen, bands`). It uses the action's
   `wait_for_connection` as its timeout, or 300 s when the action didn't wait; the action awaits the same task.
 - **No-op requests:** a request equal to the current setting skips the write (`changed: false`), so it
   doesn't restart the modem.
+- **Link up:** status message starting with "connected" (8.5.1 says "Connected to AT&T") or "standby", or
+  `statusLed` green, and carrier components present. Bands in the wait are named like the sensors ("Unknown" → channel).
 - **Reconnect wait:** the modem restarts ~25–30 s after the write (BR1 Pro, 8.6.1: "Connecting..." for
   ~15 s, new IP). After a write, status is polled every 2 s; the link counts as up when it reports
   Connected or Standby with carrier data, after having been seen down. If no drop is seen within 60 s,
@@ -171,6 +173,7 @@ Recent trajectory includes:
 - 1.2.1: name "Unknown" carriers from their channel; correct 16-bit-truncated EARFCNs
 - 1.2.2: match the band table on the port's modem profile (reference.port[].cellular.moduleModel), as the web UI does;
   `ha_peplink_cellular_reconnected` event after band changes
+- 1.2.3: link-up accepts "Connected to <carrier>"; event bands named; event carries `entity_id`
 
 ## 12. Known Constraints
 

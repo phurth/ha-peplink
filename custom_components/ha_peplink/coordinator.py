@@ -15,6 +15,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import PeplinkApiClient, PeplinkAuthError, PeplinkConnectionError, PeplinkApiError
@@ -70,7 +71,9 @@ from .models import (
 _LOGGER = logging.getLogger(__name__)
 
 # A cellular link counts as up when it reports one of these and has carrier components.
-_LINK_UP_STATES = ("connected", "standby")
+# WAN status messages that mean the link is up. Firmware words them differently:
+# "Connected", "Connected to AT&T" (8.5.1), "Standby". Matched as prefixes.
+_LINK_UP_PREFIXES = ("connected", "standby")
 # The modem restarts ~25-30 s after a band change is applied (BR1 Pro, fw 8.6.1) and is back
 # ~15 s later. If no drop shows within this time, the link is taken as already up.
 _RESTART_GRACE_S = 60
@@ -96,12 +99,15 @@ def _modem_profiles(reference: dict) -> dict[int, str]:
 
 
 def _link_up(conn: WanConnection | None) -> bool:
-    return bool(
-        conn is not None
-        and conn.cellular is not None
-        and conn.cellular.components
-        and (conn.message or "").strip().lower() in _LINK_UP_STATES
-    )
+    """Connected or standing by, with carrier data.
+
+    "Connecting..." also starts with "connect", so the prefixes are whole
+    words: "connected", not "connect".
+    """
+    if conn is None or conn.cellular is None or not conn.cellular.components:
+        return False
+    message = (conn.message or "").strip().lower()
+    return message.startswith(_LINK_UP_PREFIXES) or (conn.status_led or "").lower() == "green"
 
 
 def _selection_out(bands: list[str] | None) -> list[str] | str:
@@ -667,6 +673,17 @@ class PeplinkCoordinator(DataUpdateCoordinator[PeplinkData]):
             result["link"] = await asyncio.shield(watch)
         return result
 
+    def _band_selection_entity_id(self, conn_id: int) -> str | None:
+        """The WAN's Band Selection sensor: a stable key to filter the event on."""
+        if not getattr(self, "entry", None):
+            return None
+        try:
+            return er.async_get(self.hass).async_get_entity_id(
+                "sensor", DOMAIN, f"{self.entry.entry_id}_wan{conn_id}_band_selection"
+            )
+        except Exception:  # noqa: BLE001 - the event must fire regardless
+            return None
+
     async def _async_watch_reconnect(
         self, conn_id: int, sim: str, applied: list[str] | None, timeout: int
     ) -> dict[str, Any]:
@@ -675,6 +692,7 @@ class PeplinkCoordinator(DataUpdateCoordinator[PeplinkData]):
         self.hass.bus.async_fire(
             EVENT_CELLULAR_RECONNECTED,
             {
+                "entity_id": self._band_selection_entity_id(conn_id),
                 "entry_id": self.entry.entry_id if getattr(self, "entry", None) else None,
                 "wan": self._wan_name(conn_id),
                 "conn_id": conn_id,
@@ -698,7 +716,9 @@ class PeplinkCoordinator(DataUpdateCoordinator[PeplinkData]):
         conn: WanConnection | None = None
         while True:
             try:
-                conn = (await self.api.get_wan_status(str(conn_id))).get(conn_id)
+                conn = self._label_unknown_bands(
+                    await self.api.get_wan_status(str(conn_id))
+                ).get(conn_id)
             except (PeplinkAuthError, PeplinkConnectionError, PeplinkApiError):
                 conn = None
             elapsed = time.monotonic() - start

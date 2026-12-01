@@ -267,3 +267,41 @@ def test_no_event_when_nothing_changed():
     c = _coordinator(api)
     asyncio.run(c.async_set_bands(3, "A", ["LTE_B2"], wait_seconds=0))
     assert c.fired == []
+
+
+def test_link_up_accepts_firmware_wordings():
+    from custom_components.ha_peplink.coordinator import _link_up  # noqa: PLC0415
+
+    assert _link_up(_wan("Connected to AT&T"))  # 8.5.1 (reported on #1)
+    assert _link_up(_wan("Connected")) and _link_up(_wan("Standby"))
+    assert not _link_up(_wan("Connecting..."))
+    assert not _link_up(_wan("Disconnected"))
+    assert not _link_up(_wan("Connected to AT&T", with_bands=False))
+
+
+def test_reconnect_event_matches_the_reported_case(monkeypatch):
+    """Reported: 'Connected to AT&T' never counted as back, and B30 showed as Unknown."""
+    import dataclasses  # noqa: PLC0415
+
+    monkeypatch.setattr(cmod, "_LINK_POLL_S", 0)
+
+    def att(message, with_bands=True):
+        wan = _wan(message, with_bands)
+        if not with_bands:
+            return wan
+        b2 = dataclasses.replace(wan.cellular.components[0], name="LTE Band 2 (1900 MHz)", earfcn=950)
+        b30 = dataclasses.replace(wan.cellular.components[1], name="Unknown", earfcn=9820)
+        return _with_components(wan, [b2, b30])
+
+    api = FakeApi(statuses=[att("Connected to AT&T"), att("Connecting...", False), att("Connected to AT&T")])
+    c = _coordinator(api)
+    monkeypatch.setattr(
+        cmod.er, "async_get",
+        lambda hass: SimpleNamespace(async_get_entity_id=lambda *a: "sensor.van_cellular_1_band_selection"),
+    )
+    result = asyncio.run(c.async_set_bands(3, "A", ["LTE_B2"], wait_seconds=60))
+    assert result["link"]["connected"] is True and result["link"]["seconds"] < 60
+    (event, data), = c.fired
+    assert data["connected"] is True and data["status"] == "Connected to AT&T"
+    assert data["bands"] == ["LTE Band 2 (1900 MHz)", "LTE (Band 30)"]
+    assert data["entity_id"] == "sensor.van_cellular_1_band_selection"
